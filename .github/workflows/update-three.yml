@@ -1,0 +1,67 @@
+name: three の更新
+
+# 毎月 1 日に npm の three の最新版を調べ、index.html の版より新しければ書き換えて PR を出す。
+# Actions タブから手で動かすこともできる。
+on:
+  schedule:
+    - cron: '0 0 1 * *' # 毎月 1 日 9:00（JST）
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: index.html の three を最新版に書き換える
+        id: update
+        run: node scripts/update-three.mjs
+
+      - name: PR を出す
+        if: steps.update.outputs.latest != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CURRENT: ${{ steps.update.outputs.current }}
+          LATEST: ${{ steps.update.outputs.latest }}
+        run: |
+          branch="update-three/$LATEST"
+          if git ls-remote --exit-code --heads origin "$branch" > /dev/null; then
+            echo "ブランチ $branch はもうあるので、PR は出しません"
+            exit 0
+          fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git switch -c "$branch"
+          git commit -am "three を $LATEST に上げる"
+          git push origin "$branch"
+          url=$(gh pr create --base main --head "$branch" \
+            --title "three を $CURRENT から $LATEST に上げる" \
+            --body "index.html の importmap が読み込む three を $CURRENT から $LATEST に上げます。
+
+          three はマイナー版でも互換性のない変更が入ることがあります。
+          マージする前に、ローカルサーバーでデモが動くことを確かめてください。
+
+          - [リリースノート](https://github.com/mrdoob/three.js/releases)
+          - [移行ガイド](https://github.com/mrdoob/three.js/wiki/Migration-Guide)
+
+          この PR は .github/workflows/update-three.yml が作りました。")
+          echo "$url を作りました"
+
+      - name: 古い版の PR を閉じる
+        if: steps.update.outputs.latest != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LATEST: ${{ steps.update.outputs.latest }}
+        run: |
+          branch="update-three/$LATEST"
+          gh pr list --state open --limit 100 --json number,headRefName \
+            --jq '.[] | select(.headRefName | startswith("update-three/")) | "\(.number) \(.headRefName)"' |
+          while read -r number head; do
+            [ "$head" = "$branch" ] && continue
+            gh pr close "$number" --delete-branch \
+              --comment "three $LATEST に上げる PR（$branch）ができたので、この PR は閉じます。"
+          done
