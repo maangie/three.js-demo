@@ -38,7 +38,7 @@ jobs:
           git switch -c "$branch"
           git commit -am "three を $LATEST に上げる"
           git push origin "$branch"
-          gh pr create --base main --head "$branch" \
+          url=$(gh pr create --base main --head "$branch" \
             --title "three を $CURRENT から $LATEST に上げる" \
             --body "index.html の importmap が読み込む three を $CURRENT から $LATEST に上げます。
 
@@ -48,4 +48,20 @@ jobs:
           - [リリースノート](https://github.com/mrdoob/three.js/releases)
           - [移行ガイド](https://github.com/mrdoob/three.js/wiki/Migration-Guide)
 
-          この PR は .github/workflows/update-three.yml が作りました。"
+          この PR は .github/workflows/update-three.yml が作りました。")
+          echo "$url を作りました"
+
+      - name: 古い版の PR を閉じる
+        if: steps.update.outputs.latest != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LATEST: ${{ steps.update.outputs.latest }}
+        run: |
+          branch="update-three/$LATEST"
+          gh pr list --state open --limit 100 --json number,headRefName \
+            --jq '.[] | select(.headRefName | startswith("update-three/")) | "\(.number) \(.headRefName)"' |
+          while read -r number head; do
+            [ "$head" = "$branch" ] && continue
+            gh pr close "$number" --delete-branch \
+              --comment "three $LATEST に上げる PR（$branch）ができたので、この PR は閉じます。"
+          done
